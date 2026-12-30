@@ -5,10 +5,23 @@ const STATUS_LABEL = {
   lost: "已流失",
 };
 
+const ACTION_LABEL = {
+  新增客户: "新增客户",
+  更新客户: "更新客户",
+  删除客户: "删除客户",
+  导入客户: "导入客户",
+  导出客户: "导出客户",
+  新增跟进记录: "新增跟进记录",
+  生成联系清单: "生成联系清单",
+  复制联系信息: "复制联系信息",
+};
+
 const state = {
   view: "all",
   customers: [],
   stats: null,
+  contacts: [],
+  logs: [],
 };
 
 const els = {
@@ -21,11 +34,17 @@ const els = {
   search: document.getElementById("searchInput"),
   statusFilter: document.getElementById("statusFilter"),
   tagFilter: document.getElementById("tagFilter"),
+  filters: document.getElementById("filters"),
+  customerPanel: document.getElementById("customerPanel"),
+  contactPanel: document.getElementById("contactPanel"),
+  logPanel: document.getElementById("logPanel"),
   drawer: document.getElementById("drawer"),
   backdrop: document.getElementById("drawerBackdrop"),
   form: document.getElementById("customerForm"),
   formError: document.getElementById("formError"),
   deleteBtn: document.getElementById("deleteBtn"),
+  followBox: document.getElementById("followBox"),
+  followList: document.getElementById("followList"),
   toast: document.getElementById("toast"),
 };
 
@@ -59,6 +78,14 @@ async function api(path, options = {}) {
   return payload;
 }
 
+function formatTime(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value).replace("T", " ");
+  const pad = (num) => String(num).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 function today() {
   const now = new Date();
   const month = String(now.getMonth() + 1).padStart(2, "0");
@@ -66,16 +93,40 @@ function today() {
   return `${now.getFullYear()}-${month}-${day}`;
 }
 
+function nowStamp() {
+  const now = new Date();
+  const hours = String(now.getHours()).padStart(2, "0");
+  const minutes = String(now.getMinutes()).padStart(2, "0");
+  return `${today()}T${hours}:${minutes}`;
+}
+
+function followDate(value) {
+  return (value || "").slice(0, 10);
+}
+
+function isOverdue(value) {
+  if (!value) return false;
+  if (value.length === 10) return value < today();
+  return value < nowStamp();
+}
+
+function filterParams() {
+  const params = new URLSearchParams();
+  if (els.search.value.trim()) params.set("q", els.search.value.trim());
+  if (els.statusFilter.value) params.set("status", els.statusFilter.value);
+  if (els.tagFilter.value.trim()) params.set("tag", els.tagFilter.value.trim());
+  return params;
+}
+
 function visibleCustomers() {
   const current = today();
   if (state.view === "today") {
-    return state.customers.filter((item) => item.next_follow_up === current);
+    return state.customers.filter((item) => followDate(item.next_follow_up) === current);
   }
   if (state.view === "overdue") {
     return state.customers.filter(
       (item) =>
-        item.next_follow_up &&
-        item.next_follow_up < current &&
+        isOverdue(item.next_follow_up) &&
         (item.status === "lead" || item.status === "following")
     );
   }
@@ -122,9 +173,10 @@ function renderTable() {
         <td>${escapeHtml(contact)}</td>
         <td>${escapeHtml(item.company || "—")}</td>
         <td><span class="badge ${escapeHtml(item.status)}">${STATUS_LABEL[item.status] || item.status}</span></td>
-        <td>${escapeHtml(item.next_follow_up || "—")}</td>
+        <td>${escapeHtml((item.next_follow_up || "—").replace("T", " "))}</td>
         <td>${escapeHtml(item.tags || "—")}</td>
         <td class="row-actions">
+          <button class="ghost-btn" data-copy="${item.id}">复制信息</button>
           <button class="ghost-btn" data-edit="${item.id}">编辑</button>
         </td>
       </tr>`;
@@ -133,37 +185,113 @@ function renderTable() {
   els.empty.hidden = rows.length > 0;
 }
 
+function renderContacts() {
+  if (!state.contacts.length) {
+    els.contactPanel.innerHTML = `<div class="empty">当前筛选结果里没有可生成的联系清单。</div>`;
+    return;
+  }
+  els.contactPanel.innerHTML = state.contacts
+    .map(
+      (item) => `<article class="contact-card">
+        <header>
+          <strong>${escapeHtml(item.name)}</strong>
+          <button class="ghost-btn" data-copy-contact="${item.id}">复制信息</button>
+        </header>
+        <p class="sub">备注：${escapeHtml(item.notes || "无")}</p>
+        <label>建议联系话术
+          <textarea data-script="${item.id}" rows="3">${escapeHtml(item.script)}</textarea>
+        </label>
+      </article>`
+    )
+    .join("");
+}
+
+function renderLogs() {
+  if (!state.logs.length) {
+    els.logPanel.innerHTML = `<div class="empty">还没有操作日志。</div>`;
+    return;
+  }
+  els.logPanel.innerHTML = state.logs
+    .map(
+      (item) => `<article class="log-item">
+        <strong>${escapeHtml(ACTION_LABEL[item.action] || item.action)}</strong>
+        <span>${escapeHtml(item.detail || "")}</span>
+        <time>${escapeHtml(formatTime(item.created_at))}</time>
+      </article>`
+    )
+    .join("");
+}
+
 function setView(view) {
   state.view = view;
   document.querySelectorAll(".nav-btn").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.view === view);
   });
+  const showCustomers = view === "all" || view === "today" || view === "overdue";
+  els.customerPanel.hidden = !showCustomers;
+  els.contactPanel.hidden = view !== "contacts";
+  els.logPanel.hidden = view !== "logs";
+  els.filters.hidden = view === "logs";
   if (view === "today") {
     els.pageTitle.textContent = "今日跟进";
     els.pageHint.textContent = "下次跟进日期为今天的客户。";
   } else if (view === "overdue") {
     els.pageTitle.textContent = "逾期待跟进";
-    els.pageHint.textContent = "跟进日期已过、仍处于潜在或跟进中的客户。";
+    els.pageHint.textContent = "跟进时间已过、仍处于潜在或跟进中的客户。";
+  } else if (view === "contacts") {
+    els.pageTitle.textContent = "联系清单";
+    els.pageHint.textContent = "根据当前筛选结果生成姓名、备注和建议话术。复制后请手动联系。";
+  } else if (view === "logs") {
+    els.pageTitle.textContent = "操作日志";
+    els.pageHint.textContent = "记录本机上的新增、导入、导出、复制和跟进操作。";
   } else {
     els.pageTitle.textContent = "全部客户";
     els.pageHint.textContent = "搜索、筛选并维护客户档案。";
   }
-  renderTable();
+  refresh().catch((error) => showToast(error.message));
 }
 
 async function refresh() {
-  const params = new URLSearchParams();
-  if (els.search.value.trim()) params.set("q", els.search.value.trim());
-  if (els.statusFilter.value) params.set("status", els.statusFilter.value);
-  if (els.tagFilter.value.trim()) params.set("tag", els.tagFilter.value.trim());
-  const [list, stats] = await Promise.all([
-    api(`/api/customers?${params.toString()}`),
-    api("/api/stats"),
-  ]);
-  state.customers = list.customers;
+  const params = filterParams();
+  const stats = await api("/api/stats");
   state.stats = stats;
   renderStats();
+  if (state.view === "logs") {
+    const payload = await api("/api/logs");
+    state.logs = payload.logs;
+    renderLogs();
+    return;
+  }
+  if (state.view === "contacts") {
+    const payload = await api(`/api/contact-list?${params.toString()}`);
+    state.contacts = payload.items;
+    renderContacts();
+    return;
+  }
+  const list = await api(`/api/customers?${params.toString()}`);
+  state.customers = list.customers;
   renderTable();
+}
+
+function toDateTimeLocal(value) {
+  if (!value) return "";
+  if (value.length === 10) return `${value}T09:00`;
+  return value.slice(0, 16);
+}
+
+function renderFollowUps(items) {
+  if (!items.length) {
+    els.followList.innerHTML = `<p class="sub">还没有跟进记录。</p>`;
+    return;
+  }
+  els.followList.innerHTML = items
+    .map(
+      (item) => `<article class="follow-item">
+        <p>${escapeHtml(item.content)}</p>
+        <time>${escapeHtml(formatTime(item.created_at))}</time>
+      </article>`
+    )
+    .join("");
 }
 
 function openDrawer(customer) {
@@ -181,9 +309,12 @@ function openDrawer(customer) {
   document.getElementById("status").value = customer?.status || "lead";
   document.getElementById("source").value = customer?.source || "manual";
   document.getElementById("tags").value = customer?.tags || "";
-  document.getElementById("nextFollowUp").value = customer?.next_follow_up || "";
+  document.getElementById("nextFollowUp").value = toDateTimeLocal(customer?.next_follow_up || "");
   document.getElementById("notes").value = customer?.notes || "";
+  document.getElementById("followContent").value = "";
   els.deleteBtn.hidden = !customer;
+  els.followBox.hidden = !customer;
+  if (customer) renderFollowUps(customer.follow_ups || []);
   els.drawer.hidden = false;
   els.backdrop.hidden = false;
   document.getElementById("name").focus();
@@ -211,6 +342,35 @@ function formPayload() {
   };
 }
 
+async function copyText(text, name) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch (error) {
+    const area = document.createElement("textarea");
+    area.value = text;
+    document.body.appendChild(area);
+    area.select();
+    document.execCommand("copy");
+    area.remove();
+  }
+  await api("/api/copy-log", { method: "POST", body: JSON.stringify({ name }) });
+  showToast("已复制，请手动到微信或其他通讯工具中使用");
+}
+
+function customerCopyText(customer) {
+  const scriptNode = document.querySelector(`[data-script="${customer.id}"]`);
+  const script = scriptNode ? scriptNode.value : "";
+  return [
+    `姓名：${customer.name || ""}`,
+    `电话：${customer.phone || "未填写"}`,
+    `微信：${customer.wechat || "未填写"}`,
+    `备注：${customer.notes || "无"}`,
+    script ? `建议话术：${script}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
 document.querySelectorAll(".nav-btn").forEach((btn) => {
   btn.addEventListener("click", () => setView(btn.dataset.view));
 });
@@ -220,10 +380,33 @@ document.getElementById("closeDrawer").addEventListener("click", closeDrawer);
 els.backdrop.addEventListener("click", closeDrawer);
 
 els.rows.addEventListener("click", async (event) => {
+  const copyBtn = event.target.closest("[data-copy]");
+  if (copyBtn) {
+    const customer = await api(`/api/customers/${copyBtn.dataset.copy}`);
+    await copyText(customerCopyText(customer), customer.name);
+    return;
+  }
   const button = event.target.closest("[data-edit]");
   if (!button) return;
   const customer = await api(`/api/customers/${button.dataset.edit}`);
   openDrawer(customer);
+});
+
+els.contactPanel.addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-copy-contact]");
+  if (!button) return;
+  const item = state.contacts.find((entry) => String(entry.id) === button.dataset.copyContact);
+  if (!item) return;
+  const scriptNode = document.querySelector(`[data-script="${item.id}"]`);
+  const script = scriptNode ? scriptNode.value : item.script;
+  const text = [
+    `姓名：${item.name || ""}`,
+    `电话：${item.phone || "未填写"}`,
+    `微信：${item.wechat || "未填写"}`,
+    `备注：${item.notes || "无"}`,
+    `建议话术：${script}`,
+  ].join("\n");
+  await copyText(text, item.name);
 });
 
 els.form.addEventListener("submit", async (event) => {
@@ -246,6 +429,25 @@ els.form.addEventListener("submit", async (event) => {
   }
 });
 
+document.getElementById("addFollowBtn").addEventListener("click", async () => {
+  const id = document.getElementById("customerId").value;
+  const content = document.getElementById("followContent").value;
+  if (!id) return;
+  try {
+    await api(`/api/customers/${id}/follow-ups`, {
+      method: "POST",
+      body: JSON.stringify({ content }),
+    });
+    document.getElementById("followContent").value = "";
+    const customer = await api(`/api/customers/${id}`);
+    renderFollowUps(customer.follow_ups || []);
+    showToast("跟进记录已保存");
+  } catch (error) {
+    els.formError.hidden = false;
+    els.formError.textContent = error.message;
+  }
+});
+
 els.deleteBtn.addEventListener("click", async () => {
   const id = document.getElementById("customerId").value;
   if (!id || !confirm("确定删除这位客户吗？")) return;
@@ -259,12 +461,12 @@ document.getElementById("importFile").addEventListener("change", async (event) =
   const file = event.target.files[0];
   event.target.value = "";
   if (!file) return;
-  const text = await file.text();
   try {
-    const result = await api("/api/import.csv", {
+    const buffer = await file.arrayBuffer();
+    const result = await api(`/api/import?filename=${encodeURIComponent(file.name)}`, {
       method: "POST",
-      headers: { "Content-Type": "text/csv; charset=utf-8" },
-      body: text,
+      headers: { "Content-Type": "application/octet-stream" },
+      body: buffer,
     });
     const extra = result.errors.length ? `，${result.errors.length} 行失败` : "";
     showToast(`已导入 ${result.created} 位客户${extra}`);
@@ -272,6 +474,12 @@ document.getElementById("importFile").addEventListener("change", async (event) =
   } catch (error) {
     showToast(error.message);
   }
+});
+
+document.getElementById("exportBtn").addEventListener("click", () => {
+  const params = filterParams();
+  showToast("正在导出当前筛选结果");
+  window.location.href = `/api/export.csv?${params.toString()}`;
 });
 
 let searchTimer;

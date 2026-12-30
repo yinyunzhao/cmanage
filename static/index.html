@@ -21,9 +21,11 @@
         <button class="nav-btn active" data-view="all">全部客户</button>
         <button class="nav-btn" data-view="today">今日跟进</button>
         <button class="nav-btn" data-view="overdue">逾期待跟进</button>
+        <button class="nav-btn" data-view="contacts">联系清单</button>
+        <button class="nav-btn" data-view="logs">操作日志</button>
       </nav>
       <div class="side-stats" id="sideStats"></div>
-      <p class="side-note">资料保存在本机，由你自行录入和维护。</p>
+      <p class="side-note">资料保存在本机。复制后请自行在微信或其他通讯工具中联系客户。</p>
     </aside>
 
     <main class="main">
@@ -34,17 +36,17 @@
         </div>
         <div class="toolbar-actions">
           <label class="file-btn">
-            导入 CSV
-            <input id="importFile" type="file" accept=".csv,text/csv" hidden />
+            导入 CSV / Excel
+            <input id="importFile" type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden />
           </label>
-          <a class="ghost-btn" href="/api/export.csv">导出 CSV</a>
+          <button class="ghost-btn" id="exportBtn" type="button">导出当前结果</button>
           <button class="primary-btn" id="addBtn">新增客户</button>
         </div>
       </header>
 
       <section class="stats" id="stats"></section>
 
-      <section class="filters">
+      <section class="filters" id="filters">
         <input id="searchInput" type="search" placeholder="搜索姓名、电话、公司、微信、标签或备注" />
         <select id="statusFilter">
           <option value="">全部状态</option>
@@ -56,7 +58,7 @@
         <input id="tagFilter" type="text" placeholder="按标签筛选" />
       </section>
 
-      <section class="table-wrap">
+      <section class="table-wrap" id="customerPanel">
         <table>
           <thead>
             <tr>
@@ -73,6 +75,9 @@
         </table>
         <div class="empty" id="emptyState" hidden>还没有客户资料。点击“新增客户”开始录入。</div>
       </section>
+
+      <section class="contact-list" id="contactPanel" hidden></section>
+      <section class="log-list" id="logPanel" hidden></section>
     </main>
   </div>
 
@@ -116,9 +121,17 @@
       </div>
       <div class="grid-2">
         <label>标签<input id="tags" maxlength="200" placeholder="多个标签用逗号分隔" /></label>
-        <label>下次跟进<input id="nextFollowUp" type="date" /></label>
+        <label>下次跟进<input id="nextFollowUp" type="datetime-local" /></label>
       </div>
-      <label>备注<textarea id="notes" rows="5" maxlength="4000"></textarea></label>
+      <label>备注<textarea id="notes" rows="4" maxlength="4000"></textarea></label>
+      <div class="follow-box" id="followBox" hidden>
+        <h3>跟进记录</h3>
+        <div class="follow-add">
+          <textarea id="followContent" rows="3" maxlength="2000" placeholder="记录本次沟通内容"></textarea>
+          <button class="ghost-btn" id="addFollowBtn" type="button">添加记录</button>
+        </div>
+        <div id="followList"></div>
+      </div>
       <p class="form-error" id="formError" hidden></p>
       <div class="form-actions">
         <button class="danger-btn" id="deleteBtn" type="button" hidden>删除</button>
